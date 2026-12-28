@@ -23,9 +23,17 @@ import {
   formatPhone,
   isUuid,
   sexLabel,
+  todayDateOnly,
   type Patient,
 } from '../../lib/patients';
 import { getSupabase } from '../../lib/supabase';
+import {
+  formatMoney,
+  treatmentPlanStatusLabel,
+  type TreatmentPlan as TreatmentPlanRow,
+  type TreatmentPlanStatus,
+} from '../../lib/treatmentPlans';
+import TreatmentPlanDialog from '../treatmentplans/TreatmentPlanDialog';
 
 type DetailTab =
   | 'information'
@@ -134,6 +142,15 @@ export default function PatientDetailPage() {
   const [appointmentDialog, setAppointmentDialog] = useState<{
     mode: 'create' | 'edit';
     initial: Appointment | null;
+  } | null>(null);
+
+  const [plans, setPlans] = useState<TreatmentPlanRow[]>([]);
+  const [plansLoading, setPlansLoading] = useState(false);
+  const [plansError, setPlansError] = useState<string | null>(null);
+  const [plansReloadKey, setPlansReloadKey] = useState(0);
+  const [planDialog, setPlanDialog] = useState<{
+    mode: 'create' | 'edit';
+    initial: TreatmentPlanRow | null;
   } | null>(null);
 
   useEffect(() => {
@@ -267,6 +284,38 @@ export default function PatientDetailPage() {
       active = false;
     };
   }, [sb, clinicId, patient, patientId, tab, expireSession, appointmentsReloadKey]);
+
+  useEffect(() => {
+    if (!clinicId || !patient || !patientId || !isUuid(patientId) || tab !== 'treatment-plans') return;
+    let active = true;
+    setPlansLoading(true);
+    setPlansError(null);
+    void (async () => {
+      const { data, error: queryError } = await sb
+        .from('treatment_plans')
+        .select('*')
+        .eq('clinic_id', clinicId)
+        .eq('patient_id', patientId)
+        .order('offered_at', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (!active) return;
+      if (queryError) {
+        if (isExpiredSessionError(queryError)) {
+          await expireSession();
+          return;
+        }
+        setPlansError(
+          errorMessage(queryError, 'Unable to load treatment plans. Please try again.'),
+        );
+      } else {
+        setPlans((data ?? []) as unknown as TreatmentPlanRow[]);
+      }
+      setPlansLoading(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [sb, clinicId, patient, patientId, tab, expireSession, plansReloadKey]);
 
   async function handleArchive() {
     if (!patient || archiving) return;
@@ -533,6 +582,108 @@ export default function PatientDetailPage() {
       );
     }
 
+    if (activeTab.id === 'treatment-plans') {
+      const planStatusTone = (status: TreatmentPlanStatus): 'brand' | 'success' | 'warning' =>
+        status === 'accepted' ? 'success' : status === 'declined' ? 'warning' : 'brand';
+      return (
+        <Card
+          title="Treatment plans"
+          description="Treatments offered to this patient, with the proposed price, date offered and who offered them."
+          actions={
+            !isArchived ? (
+              <Button
+                size="sm"
+                disabled={plansLoading}
+                onClick={() => setPlanDialog({ mode: 'create', initial: null })}
+              >
+                + New plan
+              </Button>
+            ) : null
+          }
+        >
+          {plansLoading ? (
+            <div className="loader-inline" style={{ padding: '24px 0' }}>
+              <Spinner />
+              <span>Loading treatment plans…</span>
+            </div>
+          ) : plansError ? (
+            <>
+              <Alert tone="error" onDismiss={() => setPlansError(null)}>
+                {plansError}
+              </Alert>
+              <div className="row" style={{ marginTop: 12 }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setPlansReloadKey((key) => key + 1)}
+                >
+                  Try again
+                </Button>
+              </div>
+            </>
+          ) : plans.length === 0 ? (
+            <div className="empty-state">
+              <strong className="empty-title">No treatment plans yet</strong>
+              <p>
+                {isArchived
+                  ? 'This patient has no treatment plans recorded.'
+                  : 'Offer a treatment plan to this patient using the button above.'}
+              </p>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Treatment</th>
+                    <th>Price</th>
+                    <th>Offered on</th>
+                    <th>Status</th>
+                    <th>Notes</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {plans.map((plan) => (
+                    <tr key={plan.id}>
+                      <td className="cell-main">{plan.treatment_description}</td>
+                      <td className="mono">
+                        {formatMoney(plan.proposed_price, clinic?.currency ?? 'INR')}
+                      </td>
+                      <td>{plan.offered_at}</td>
+                      <td>
+                        <Badge tone={planStatusTone(plan.status)}>
+                          {treatmentPlanStatusLabel(plan.status)}
+                        </Badge>
+                      </td>
+                      <td>
+                        {plan.notes ? (
+                          <span className="pre-line">{plan.notes}</span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="table-actions">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setPlanDialog({ mode: 'edit', initial: plan })}
+                          >
+                            Edit
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      );
+    }
+
     if (activeTab.clinical && !clinicalAllowed) {
       return (
         <Card title={activeTab.label}>
@@ -652,6 +803,29 @@ export default function PatientDetailPage() {
           onSaved={() => {
             setAppointmentDialog(null);
             setAppointmentsReloadKey((key) => key + 1);
+          }}
+        />
+      ) : null}
+
+      {planDialog ? (
+        <TreatmentPlanDialog
+          mode={planDialog.mode}
+          initial={planDialog.initial}
+          initialPatientId={patient.id}
+          patients={[
+            {
+              id: patient.id,
+              patient_code: patient.patient_code,
+              full_name: patient.full_name,
+              phone: patient.phone,
+              archived_at: patient.archived_at ?? null,
+            },
+          ]}
+          timezone={timezone}
+          onClose={() => setPlanDialog(null)}
+          onSaved={() => {
+            setPlanDialog(null);
+            setPlansReloadKey((key) => key + 1);
           }}
         />
       ) : null}

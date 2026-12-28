@@ -18,8 +18,8 @@ import {
   BillingPage,
   MedicalRecordsPage,
   TreatmentNotesPage,
-  TreatmentPlansPage,
 } from './pages/placeholders';
+import TreatmentPlansPage from './pages/treatmentplans/TreatmentPlansPage';
 import SettingsPage from './pages/settings/SettingsPage';
 
 export default function App() {
@@ -59,6 +59,7 @@ export default function App() {
                   <Route path="/patients/:patientId/edit" element={<PatientFormPage mode="edit" />} />
                   <Route path="/calendar" element={<CalendarPage />} />
                   <Route path="/treatment-plans" element={<TreatmentPlansPage />} />
+
                   <Route path="/billing" element={<BillingPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
 
